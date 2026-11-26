@@ -22,7 +22,7 @@ You ask: "Why does the 30-second cut drop off?" The skill takes frames at 0, 1, 
 
 ## Why it is built this way
 
-- Meta does not report where on a creative people tap. The heatmap is a prediction from a saliency model and is labelled as one; a finding needs it to agree with a number.
+- Meta does not report where on a creative people tap. The heatmap is a prediction from a saliency model and is labelled as one. It failed the one test run on it (see Validation), so the board keeps the map as an illustration and findings rest on element positions and placement numbers.
 - Rankings use the 7-day click window. The default setting adds view-through conversions.
 - Placement-customised ads run different assets in feed, Stories and Reels. The skill reads each one instead of the thumbnail.
 - The Meta Ads MCP does not expose the per-second play curve, and quartile counts blend every version of a video. The board says so.
@@ -48,6 +48,19 @@ You ask: "Why does the 30-second cut drop off?" The skill takes frames at 0, 1, 
 ```
 
 Or in plain words: "audit our Meta creatives", "check the Stories versions against safe zones".
+
+## Validation
+
+The test asks one question about static ads: does more predicted attention under the Stories and Reels interface go with lower CTR in those placements relative to Instagram feed?
+
+```text
+uv run skills/creative-analyst/scripts/attention.py out img/*.png > attention.json
+uv run validation/validate.py ads.csv attention.json [min impressions per side, default 3000]
+```
+
+`ads.csv` needs the columns `account,image_path,feed_impr,feed_clicks,vert_impr,vert_clicks`, one row per ad: Instagram feed impressions and link clicks, the sum over Instagram and Facebook Stories and Reels, and the path of the 9:16 image shown there, written the same way as in `attention.json`. Ads that share an image are pooled into one observation. Both sides are centred on their account's median, and the 95% interval comes from resampling whole accounts. It passes only on a Spearman of -0.2 or lower with the interval below zero, on 100+ images from accounts with 3+ images.
+
+The first run, on 26.11.2026, used static ads from 11 Meta ad accounts (finance and retail in Kazakhstan) over six months. At 2,000 impressions per side: 102 images in 9 accounts, Spearman +0.23, 95% CI 0.01 to 0.39, verdict fail. At the default 3,000: 89 images, +0.10, CI -0.06 to 0.23, verdict insufficient. Neither run shows the negative relation the layer would need. It does not test gaze accuracy or video.
 
 ## What it does not do
 
