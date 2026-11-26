@@ -1,0 +1,11 @@
+{
+  "name": "creative-analyst",
+  "version": "0.1.0",
+  "description": "Meta ad creative audit: ranks creatives by spend and CPA gap, judges them by downstream conversions, checks placement assets against Reels and Stories safe zones, predicts attention, and lays out one board per creative in Figma with findings.",
+  "author": {
+    "name": "arcbaslow"
+  },
+  "repository": "https://github.com/arcbaslow/creative-analyst",
+  "license": "MIT",
+  "keywords": ["meta-ads", "creative-analysis", "safe-zones", "saliency", "figma"]
+}

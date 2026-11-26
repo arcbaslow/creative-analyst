@@ -1,0 +1,14 @@
+{
+  "name": "creative-analyst",
+  "description": "A Claude Code skill that audits Meta ad creatives and lays out the evidence in Figma.",
+  "owner": {
+    "name": "arcbaslow"
+  },
+  "plugins": [
+    {
+      "name": "creative-analyst",
+      "source": "./",
+      "description": "Meta ad creative audit with safe zones, predicted attention and Figma boards."
+    }
+  ]
+}
