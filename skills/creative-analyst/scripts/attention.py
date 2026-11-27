@@ -65,21 +65,31 @@ def overlay(img: Image.Image, density: np.ndarray) -> Image.Image:
 
 
 def main() -> None:
-    if len(sys.argv) < 3:
-        sys.exit("usage: attention.py <out_dir> <image> [image ...]")
-    out_dir = Path(sys.argv[1])
+    args = sys.argv[1:]
+    head = None
+    if args[:1] == ["--head"]:
+        head, args = Path(args[1]), args[2:]
+    if len(args) < 2:
+        sys.exit("usage: attention.py [--head adapted_head.pth] <out_dir> <image> [image ...]")
+    out_dir = Path(args[0])
     out_dir.mkdir(parents=True, exist_ok=True)
     torch.set_grad_enabled(False)
-    model = deepgaze_pytorch.DeepGazeMSDB(pretrained=True).eval()
+    model = deepgaze_pytorch.DeepGazeMSDB(pretrained=True)
+    dataset = None
+    if head:
+        # An adapted head carries one extra dataset slot, which has to exist before its weights load.
+        dataset = model.add_dataset()
+        model.load_state_dict(torch.load(head, map_location="cpu", weights_only=True), strict=False)
+    model.eval()
     results = []
-    for n, src in enumerate(map(Path, sys.argv[2:]), 1):
+    for n, src in enumerate(map(Path, args[1:]), 1):
         img = Image.open(src).convert("RGB")
         scale = min(1.0, MAX_SIDE / max(img.size))
         small = img.resize((round(img.width * scale), round(img.height * scale)), Image.LANCZOS)
         arr = np.asarray(small)
         image_t = torch.tensor(arr.transpose(2, 0, 1)[None].copy())
         cb_t = torch.tensor(centerbias(arr.shape[0], arr.shape[1])[None])
-        log_density = model(image_t, cb_t, pixel_per_dva=small.width / PHONE_WIDTH_DVA, dataset=None)
+        log_density = model(image_t, cb_t, pixel_per_dva=small.width / PHONE_WIDTH_DVA, dataset=dataset)
         density = np.exp(log_density.squeeze().numpy())
         if density.ndim != 2:
             sys.exit(f"unexpected attention map shape {tuple(log_density.shape)} for {src}")
@@ -89,7 +99,12 @@ def main() -> None:
         stem = f"{n:02d}_{src.stem}"
         heat_path = out_dir / f"{stem}_attention.png"
         overlay(img, full).save(heat_path)
-        row = {"image": str(src), "heatmap": str(heat_path), "size": list(img.size)}
+        np.save(out_dir / f"{stem}_attention.npy", density.astype(np.float32))
+        p = density[density > 0]
+        # Normalised Shannon entropy of the map: 0 is one focal point, 1 is attention spread evenly.
+        entropy = float(-(p * np.log(p)).sum() / np.log(density.size))
+        row = {"image": str(src), "heatmap": str(heat_path), "map": str(out_dir / f"{stem}_attention.npy"),
+               "size": list(img.size), "entropy": round(entropy, 4)}
         if abs(img.width / img.height / (9 / 16) - 1) <= 0.01:
             row["attention_share_916"] = unsafe_share(full)
             row["prior_share_916"] = unsafe_share(np.exp(centerbias(*full.shape)))
