@@ -12,6 +12,17 @@ The skill ranks creatives by spend share and CPA gap through the official Meta A
 
 You ask: "Audit the creatives in our Meta account." The skill ranks ads by spend share times CPA gap, drops the ones with too few conversions to judge, and checks the ranking against account opens or purchases in GA4 by UTM. You get four to six creatives plus one or two winners as the reference, each with Meta and downstream CPA side by side.
 
+### Rank creatives across markets
+
+You ask: "Which creatives work across our country accounts?" The skill pulls every ad in the accounts you name for two halves of the window, joins AppsFlyer events by ad ID (through the AppsFlyer MCP or an export), and ranks within each market and optimisation goal. The same image is matched across accounts by its hash, and a video by a perceptual hash of its thumbnail, so a concept that beats market CPA in several countries shows up once. You also get ads spending above market CPA, CTR drops between the halves, and ads where AppsFlyer and Meta disagree. The top findings then get boards.
+
+```text
+uv run skills/creative-analyst/scripts/meta_to_csv.py --h1 h1_*.json --h2 h2_*.json --creatives creatives.json --market 123=KZ 456=UZ
+uv run skills/creative-analyst/scripts/portfolio.py meta.csv --mmp mmp.csv --judge order_done,first_order_done --thumbs thumbs
+```
+
+`mmp.csv` holds `ad_id,installs` plus one column per judge event; the first event ranks. Without `--mmp` the report ranks on Meta results.
+
 ### See what the Reels UI hides
 
 You ask: "Is our Stories version readable?" The skill reads which image or video runs in Stories and Reels, overlays Meta's 14% top, 35% bottom and 6% side zones, and names what sits under them: headline, CTA, offer, logo, legal line. It weighs the problem by the share of impressions those placements get and their link CTR next to feed.
@@ -32,7 +43,7 @@ You ask: "Why does the 30-second cut drop off?" The skill takes frames at 0, 1, 
 - Claude Code with the official Meta Ads MCP and the Figma MCP (write access).
 - FFmpeg, git and [uv](https://docs.astral.sh/uv/) on PATH.
 - For attention maps: [DeepGaze](https://github.com/matthias-k/DeepGaze), installed by `uv` on first run along with PyTorch and about 2 GB of model weights. CPU is enough; on Linux the default PyTorch wheel also pulls CUDA packages. The DeepGaze repository has no license file; check its terms before commercial use. `elements.py` downloads EasyOCR's Russian and English models on first run, and `validation/scorer.py` downloads OpenAI CLIP RN50x64 (1.3 GB).
-- Optional: GA4, Amplitude or Mixpanel with UTM parameters on the ads, for the downstream check.
+- Optional: GA4, Amplitude or Mixpanel with UTM parameters on the ads, for the downstream check. For apps, the [AppsFlyer MCP](https://mcp.appsflyer.com) or an AppsFlyer export grouped by ad ID.
 
 ## Installation
 
