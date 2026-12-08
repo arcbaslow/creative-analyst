@@ -58,6 +58,32 @@ def num(r: dict, k: str) -> float:
         return 0.0
 
 
+def read_mmp(path, judge, parser):
+    columns = list(dict.fromkeys(["installs", *judge]))
+    totals = {}
+    incomplete = set()
+    with open(path, encoding="utf-8-sig", newline="") as source:
+        reader = csv.DictReader(source)
+        headers = reader.fieldnames or []
+        for column in ["ad_id", *columns]:
+            if headers.count(column) != 1:
+                parser.error(f"MMP CSV requires exactly one {column!r} header")
+        for row in reader:
+            ad_id = row["ad_id"]
+            if not ad_id or not ad_id.strip():
+                continue  # Unattributable, e.g. iOS without an ad ID.
+            counts = totals.setdefault(ad_id, defaultdict(int))
+            for column in columns:
+                raw = (row[column] or "").strip()
+                if not raw.isascii() or not raw.isdecimal():
+                    if judge and column == judge[0]:
+                        incomplete.add(ad_id)
+                        continue
+                    parser.error(f"MMP row {reader.line_num}: {column!r} must be a nonnegative integer")
+                counts[column] += int(raw)
+    return totals, incomplete
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Rank Meta creatives across accounts and markets.")
     ap.add_argument("meta_csv")
@@ -69,15 +95,10 @@ def main() -> None:
 
     rows = list(csv.DictReader(open(a.meta_csv, encoding="utf-8", newline="")))
     judge = [j.strip() for j in a.judge.split(",") if j.strip()] if a.mmp else []
-    mmp = {}
-    if a.mmp:
-        for r in csv.DictReader(open(a.mmp, encoding="utf-8", newline="")):
-            m = mmp.setdefault(r["ad_id"], defaultdict(float))
-            for k in ["installs", *judge]:
-                m[k] += num(r, k)
+    mmp, incomplete = read_mmp(a.mmp, judge, ap) if a.mmp else ({}, set())
     concept = concept_keys(rows, Path(a.thumbs) if a.thumbs else None)
     rank_by = judge[0] if judge else "results"
-    shown = ["installs", *judge] if a.mmp else ["results"]
+    shown = list(dict.fromkeys(["installs", *judge])) if a.mmp else ["results"]
 
     ads = []
     for r in rows:
@@ -88,8 +109,8 @@ def main() -> None:
               "concept": concept[r["ad_id"]], "spend": num(r, "spend"), "results": num(r, "results"),
               "frequency": num(r, "frequency"), "imp_h1": imp1, "imp_h2": imp2, "clk_h1": num(r, "clk_h1"),
               "ctr_h1": num(r, "clk_h1") / imp1 if imp1 else None, "ctr_h2": num(r, "clk_h2") / imp2 if imp2 else None,
-              "matched": not a.mmp or r["ad_id"] in mmp}
-        for k in ["installs", *judge] if a.mmp else []:
+              "matched": not a.mmp or (r["ad_id"] in mmp and r["ad_id"] not in incomplete)}
+        for k in shown if a.mmp else []:
             ad[k] = mmp.get(r["ad_id"], {}).get(k, 0.0)
         ads.append(ad)
 
@@ -109,6 +130,9 @@ def main() -> None:
         report["markets"].append({"market": market, "currency": currencies.pop(), "ads": len(m_ads), "spend": spend,
                                   **{k: sum(x[k] for x in matched) for k in shown}, "cpa": cpa,
                                   "unmatched_spend": 1 - m_spend / spend if spend else 0.0})
+        if a.mmp and incomplete:
+            invalid_spend = sum(x["spend"] for x in m_ads if x["ad_id"] in incomplete)
+            report["markets"][-1]["invalid_judge_spend"] = invalid_spend / spend if spend else 0.0
         for x in m_ads:
             x["share"] = x["spend"] / spend if spend else 0.0
             x["cpa"] = x["spend"] / x[rank_by] if x["matched"] and x[rank_by] else None
@@ -181,12 +205,15 @@ def cell(v) -> str:
 
 def render(r: dict, has_mmp: bool) -> str:
     k, shown = r["rank_by"], r["shown"]
-    head = "| Market | Currency | Ads | Spend | " + " | ".join(shown) + " | CPA |" + (" No MMP row, % of spend |" if has_mmp else "")
+    head = "| Market | Currency | Ads | Spend | " + " | ".join(shown) + " | CPA |" + (" Uncovered MMP spend, % |" if has_mmp else "")
     lines = [f"### Creative portfolio, ranked by {k}", "", head, "|---" * head.count(" | ") + "|---|"]
     for m in r["markets"]:
         lines.append(f"| {m['market']} | {m['currency']} | {m['ads']} | {m['spend']:,.0f} | "
                      + " | ".join(f"{m[c]:,.0f}" for c in shown) + f" | {money(m['cpa'])} |"
                      + (f" {m['unmatched_spend']:.0%} |" if has_mmp else ""))
+    for m in r["markets"]:
+        if m.get("invalid_judge_spend"):
+            lines += ["", f"{m['market']}: incomplete {k} counts account for {m['invalid_judge_spend']:.1%} of total spend."]
     lines += ["", f"#### Spending above market CPA by {WIN_MARGIN:.0%} and two standard errors (gate {MIN_JUDGE} {k}, conversion goals, top {LOSERS_PER_MARKET} per market)", "",
               "| Market | Ad | Spend share | " + " | ".join(shown) + " | CPA | Gap | Spend above market CPA | Frequency |",
               "|---" * (7 + len(shown)) + "|"]
