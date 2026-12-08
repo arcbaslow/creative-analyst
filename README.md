@@ -21,7 +21,7 @@ uv run skills/creative-analyst/scripts/meta_to_csv.py --h1 h1_*.json --h2 h2_*.j
 uv run skills/creative-analyst/scripts/portfolio.py meta.csv --mmp mmp.csv --judge order_done,first_order_done --thumbs thumbs
 ```
 
-`mmp.csv` holds `ad_id,installs` plus one column per judge event; the first event ranks. Without `--mmp` the report ranks on Meta results.
+`mmp.csv` holds `ad_id,installs` plus one column per judge event; the first event ranks. Use nonnegative whole counts (including explicit zero). If any row for an ad lacks a valid ranking count, the report excludes that entire ad from MMP coverage, just as it excludes ads without a matching ID. Valid repeated rows for an ad are summed. Invalid display-only counts produce a CSV error. Without `--mmp` the report ranks on Meta results.
 
 ### See what the Reels UI hides
 
