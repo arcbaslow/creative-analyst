@@ -27,28 +27,52 @@ def dhash(path: Path) -> int:
     return int("".join("1" if px[r * 9 + c] > px[r * 9 + c + 1] else "0" for r in range(8) for c in range(8)), 2)
 
 
-def concept_keys(rows: list, thumbs: Path | None) -> dict:
-    # Image hashes are content hashes, so the same image matches across accounts. Video ids differ per
-    # account, so videos are matched by a perceptual hash of their thumbnail when thumbnails are given.
-    keys, video_hash = {}, {}
-    for r in rows:
-        key = r.get("image_hash") or ""
-        if not key and thumbs and r.get("video_id"):
-            p = next(thumbs.glob(f"{r['video_id']}.*"), None)
-            h = dhash(p) if p else 0
-            # A flat (black or blank) thumbnail hashes to zero and would merge unrelated videos.
+def thumbnail_groups(rows, thumbs):
+    """Group distinct nonzero hashes by connectivity and check pairwise agreement."""
+    if not thumbs or not thumbs.is_dir():
+        return []
+    videos = defaultdict(set)
+    for row in rows:
+        if row.get("video_id") and not row.get("image_hash"):
+            videos[row["video_id"]].add(row["ad_id"])
+    files = defaultdict(list)
+    for path in thumbs.iterdir():
+        if path.stem in videos and path.is_file():
+            files[path.stem].append(path)
+    ads_by_hash = defaultdict(set)
+    for video, paths in files.items():
+        if len(paths) == 1:  # No evidence for preferring one local thumbnail over another.
+            h = dhash(paths[0])
             if h:
-                video_hash[r["ad_id"]] = h
-        keys[r["ad_id"]] = key or f"ad:{r['ad_id']}"
+                ads_by_hash[h].update(videos[video])
+
+    hashes = sorted(ads_by_hash)
+    parent = {h: h for h in hashes}
+    degree = dict.fromkeys(hashes, 0)
+
+    def root(h):
+        while h != parent[h]:
+            parent[h] = parent[parent[h]]
+            h = parent[h]
+        return h
+
+    # Compare each distinct pair once, retaining only degrees and component membership.
+    for i, h in enumerate(hashes):
+        for j in range(i):
+            other = hashes[j]
+            if (h ^ other).bit_count() <= 6:
+                parent[root(h)] = root(other)
+                degree[h] += 1
+                degree[other] += 1
+    components = defaultdict(list)
+    for h in hashes:
+        components[root(h)].append(h)
     groups = []
-    for ad, h in video_hash.items():
-        g = next((g for g in groups if any(bin(h ^ o).count("1") <= 6 for o in g["hashes"])), None)
-        if not g:
-            g = {"key": f"v:{h:016x}", "hashes": []}
-            groups.append(g)
-        g["hashes"].append(h)
-        keys[ad] = g["key"]
-    return keys
+    for members in components.values():
+        ids = sorted(set().union(*(ads_by_hash[h] for h in members)))
+        if len(ids) > 1:
+            groups.append((ids, all(degree[h] == len(members) - 1 for h in members)))
+    return groups
 
 
 def num(r: dict, k: str) -> float:
@@ -89,14 +113,14 @@ def main() -> None:
     ap.add_argument("meta_csv")
     ap.add_argument("--mmp", help="CSV with ad_id and event columns from AppsFlyer or another MMP")
     ap.add_argument("--judge", default="", help="comma-separated MMP event columns, the first one ranks, the rest are shown")
-    ap.add_argument("--thumbs", help="folder of <video_id>.jpg thumbnails for matching videos across accounts")
+    ap.add_argument("--thumbs", help="folder of <video_id>.jpg thumbnails for similarity review")
     ap.add_argument("--out", default="portfolio")
     a = ap.parse_args()
 
     rows = list(csv.DictReader(open(a.meta_csv, encoding="utf-8", newline="")))
     judge = [j.strip() for j in a.judge.split(",") if j.strip()] if a.mmp else []
     mmp, incomplete = read_mmp(a.mmp, judge, ap) if a.mmp else ({}, set())
-    concept = concept_keys(rows, Path(a.thumbs) if a.thumbs else None)
+    groups = thumbnail_groups(rows, Path(a.thumbs) if a.thumbs else None)
     rank_by = judge[0] if judge else "results"
     shown = list(dict.fromkeys(["installs", *judge])) if a.mmp else ["results"]
 
@@ -106,7 +130,7 @@ def main() -> None:
         goal = (r.get("goal") or "").split(":")[-1].replace("offsite_conversion.", "")
         ad = {"account": r["account"], "market": (r.get("market") or r["account"]) + (f" / {goal}" if goal else ""),
               "goal": goal, "currency": r.get("currency", ""), "ad_id": r["ad_id"], "ad_name": r.get("ad_name", ""),
-              "concept": concept[r["ad_id"]], "spend": num(r, "spend"), "results": num(r, "results"),
+              "concept": r.get("image_hash") or f"ad:{r['ad_id']}", "spend": num(r, "spend"), "results": num(r, "results"),
               "frequency": num(r, "frequency"), "imp_h1": imp1, "imp_h2": imp2, "clk_h1": num(r, "clk_h1"),
               "ctr_h1": num(r, "clk_h1") / imp1 if imp1 else None, "ctr_h2": num(r, "clk_h2") / imp2 if imp2 else None,
               "matched": not a.mmp or (r["ad_id"] in mmp and r["ad_id"] not in incomplete)}
@@ -155,6 +179,13 @@ def main() -> None:
                                       "median_gap": statistics.median(x["gap"] for x in xs),
                                       "example_ad": max(xs, key=lambda x: x["spend"])["ad_name"]})
     report["winners"].sort(key=lambda w: (-len(w["markets"]), w["median_gap"]))
+
+    by_id = {x["ad_id"]: x for x in ads}
+    report["thumbnail_review"] = []
+    for ids, pairwise in groups:
+        members = [{k: by_id[ad][k] for k in ("ad_id", "market", "gap", "scored")} for ad in ids]
+        report["thumbnail_review"].append({"agreement": "pairwise" if pairwise else "ambiguous bridge",
+                                           "members": members})
 
     for x in ads:
         # Ramping ads (first half far smaller than the second) and thin first halves read as fatigue by accident.
@@ -223,6 +254,16 @@ def render(r: dict, has_mmp: bool) -> str:
               "| Concept | Markets | Ads | Median gap | Example ad |", "|---|---|---|---|---|"]
     lines += [f"| `{w['concept'][:14]}` | {', '.join(w['markets'])} | {w['ads']} | {w['median_gap']:.0%} | {cell(w['example_ad'])} |"
               for w in r["winners"][:15]]
+    if r["thumbnail_review"]:
+        lines += ["", "#### Similar thumbnails for video review",
+                  "", "Verify the underlying cuts before transferring a finding across ads.",
+                  "", "| Group | Thumbnail agreement | Ad | Market | CPA gap (gated ads) |",
+                  "|---|---|---|---|---|"]
+        for group, candidate in enumerate(r["thumbnail_review"], 1):
+            for member in candidate["members"]:
+                gap = f"{member['gap']:+.0%}" if member["scored"] else "-"
+                lines.append(f"| {group} | {candidate['agreement']} | {cell(member['ad_id'])} | "
+                             f"{cell(member['market'])} | {gap} |")
     lines += ["", f"#### CTR down {FATIGUE_DROP:.0%}+ from the first half to the second", "",
               "| Market | Ad | CTR drop | Frequency | Spend share |", "|---|---|---|---|---|"]
     lines += [f"| {f['market']} | {cell(f['ad_name'])} | {f['ctr_drop']:.0%} | {f['frequency']:.1f} | {f['share']:.1%} |" for f in r["fatigue"]]

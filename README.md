@@ -14,7 +14,7 @@ You ask: "Audit the creatives in our Meta account." The skill ranks ads by spend
 
 ### Rank creatives across markets
 
-You ask: "Which creatives work across our country accounts?" The skill pulls every ad in the accounts you name for two halves of the window, joins AppsFlyer events by ad ID (through the AppsFlyer MCP or an export), and ranks within each market and optimisation goal. The same image is matched across accounts by its hash, and a video by a perceptual hash of its thumbnail, so a concept that beats market CPA in several countries shows up once. You also get ads spending above market CPA, CTR drops between the halves, and ads where AppsFlyer and Meta disagree. The top findings then get boards.
+You ask: "Which creatives work across our country accounts?" The skill pulls every ad in the accounts you name for two halves of the window, joins AppsFlyer events by ad ID (through the AppsFlyer MCP or an export), and ranks within each market and optimisation goal. Exact image hashes group winning images across markets. Similar video thumbnails appear separately for review with per-ad CPA gaps. Verify the cuts before transferring a finding. You also get ads spending above market CPA, CTR drops between the halves, and ads where AppsFlyer and Meta disagree. The top findings then get boards.
 
 ```text
 uv run skills/creative-analyst/scripts/meta_to_csv.py --h1 h1_*.json --h2 h2_*.json --creatives creatives.json --market 123=KZ 456=UZ
